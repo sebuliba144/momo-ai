@@ -266,7 +266,7 @@ MIT — See LICENSE
 
 ## 👨‍💻 Built By
 
-**Sebuliba Elijah** — Kampala, Uganda 🇺🇬
+**Muhammad Nsereko** — Kampala, Uganda 🇺🇬
 
 ---
 
