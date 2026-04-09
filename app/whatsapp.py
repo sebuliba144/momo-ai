@@ -1,14 +1,10 @@
 """
-whatsapp.py — WhatsApp handler via Africa's Talking.
-Receives webhook POST requests from Africa's Talking,
-processes files and messages, sends replies.
-
-Africa's Talking docs: https://developers.africastalking.com/docs/whatsapp
+whatsapp.py — WhatsApp handler using Twilio.
+Receives webhook POST requests from Twilio, processes files and messages, sends replies.
 """
 
 import os
 import logging
-import tempfile
 import httpx
 from fastapi import APIRouter, Request, Response
 
@@ -75,9 +71,7 @@ UPGRADE = """📈 *Upgrade Your Plan*
 • Tax summary
 
 *To upgrade:*
-Send MTN MoMo to: *[YOUR NUMBER]*
-Reference: your WhatsApp number
-Then reply *PAID* to activate. ✅"""
+Reply *UPGRADE* and we will send you the payment details and plan activation steps. ✅"""
 
 PROCESSING = "⏳ Got your file! Analysing your transactions...\n\n_This takes about 15–20 seconds._"
 
@@ -91,70 +85,76 @@ Please make sure:
 Which provider is it from? I can help you export it correctly."""
 
 
-# ── Send WhatsApp message via Africa's Talking ────────────────────────────────
+# ── Send WhatsApp message via Twilio ────────────────────────────────
 
-async def send_message(to: str, body: str):
-    """
-    Send a WhatsApp message using Africa's Talking API.
+async def _send_message_twilio(to: str, body: str) -> bool:
+    """Send a WhatsApp message using Twilio."""
+    account_sid = os.getenv("TWILIO_ACCOUNT_SID")
+    auth_token = os.getenv("TWILIO_AUTH_TOKEN")
+    from_number = os.getenv("TWILIO_WHATSAPP_NUMBER", "")
 
-    Args:
-        to:   Recipient phone number (e.g. +256700123456)
-        body: Message text (supports WhatsApp markdown: *bold*, _italic_)
-    """
-    username = os.getenv("AT_USERNAME")
-    api_key  = os.getenv("AT_API_KEY")
-    wa_number = os.getenv("AT_WHATSAPP_NUMBER", "")
+    if not account_sid or not auth_token or not from_number:
+        logger.error("Twilio credentials not set in .env")
+        return False
 
-    if not username or not api_key:
-        logger.error("Africa's Talking credentials not set in .env")
-        return
-
-    # Ensure number is in correct format
     to_clean = to.replace("whatsapp:", "").strip()
     if not to_clean.startswith("+"):
         to_clean = "+" + to_clean
+    if not from_number.startswith("whatsapp:"):
+        from_number = f"whatsapp:{from_number}"
+    to_whatsapp = f"whatsapp:{to_clean}"
 
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(auth=(account_sid, auth_token)) as client:
             response = await client.post(
-                "https://api.africastalking.com/version1/messaging/whatsapp",
-                headers={
-                    "apiKey": api_key,
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                },
-                json={
-                    "username": username,
-                    "to":       to_clean,
-                    "message":  body,
-                },
+                f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json",
+                data={"From": from_number, "To": to_whatsapp, "Body": body},
                 timeout=30.0,
             )
-            if response.status_code != 201:
-                logger.error(f"AT send failed [{response.status_code}]: {response.text[:200]}")
-            else:
-                logger.info(f"Message sent to {to_clean}")
+            if response.status_code not in (200, 201):
+                logger.error(f"Twilio send failed [{response.status_code}]: {response.text[:200]}")
+                return False
+            logger.info(f"Twilio message sent to {to_whatsapp}")
+            return True
     except Exception as e:
-        logger.error(f"Send error to {to_clean}: {e}")
+        logger.error(f"Twilio send error to {to_whatsapp}: {e}")
+        return False
 
 
-async def download_file(media_url: str, api_key: str) -> bytes | None:
-    """Download a file from Africa's Talking media URL."""
+async def send_message(to: str, body: str):
+    """Send a WhatsApp message using Twilio."""
+    if await _send_message_twilio(to, body):
+        return
+    logger.error("Failed to send WhatsApp message via Twilio.")
+
+
+async def _download_file_twilio(media_url: str) -> bytes | None:
+    """Download a file from Twilio media URL."""
+    account_sid = os.getenv("TWILIO_ACCOUNT_SID")
+    auth_token = os.getenv("TWILIO_AUTH_TOKEN")
+    if not account_sid or not auth_token:
+        logger.error("Twilio credentials not set for media download")
+        return None
+
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(auth=(account_sid, auth_token)) as client:
             r = await client.get(
                 media_url,
-                headers={"apiKey": api_key},
                 timeout=60.0,
                 follow_redirects=True,
             )
             if r.status_code == 200:
                 return r.content
-            logger.error(f"File download failed [{r.status_code}]: {media_url}")
+            logger.error(f"Twilio file download failed [{r.status_code}]: {media_url}")
             return None
     except Exception as e:
-        logger.error(f"File download error: {e}")
+        logger.error(f"Twilio file download error: {e}")
         return None
+
+
+async def download_file(media_url: str) -> bytes | None:
+    """Download a file from Twilio."""
+    return await _download_file_twilio(media_url)
 
 
 # ── Main webhook handler ──────────────────────────────────────────────────────
@@ -162,8 +162,8 @@ async def download_file(media_url: str, api_key: str) -> bytes | None:
 @router.post("/webhook/whatsapp")
 async def whatsapp_webhook(request: Request):
     """
-    Receives all incoming WhatsApp events from Africa's Talking.
-    Africa's Talking sends a POST with JSON payload for every message.
+    Receives incoming WhatsApp webhook events from Twilio.
+    Twilio sends a POST with form-encoded data for every message.
     """
     try:
         data = await request.json()
@@ -174,15 +174,29 @@ async def whatsapp_webhook(request: Request):
 
     logger.info(f"Webhook received: {str(data)[:300]}")
 
-    # ── Extract fields from Africa's Talking payload ──────────────────────────
-    # AT payload structure: { "id", "date", "from", "to", "text", "mediaUrl", ... }
-    phone   = data.get("from", "").replace("whatsapp:", "").strip()
-    text    = data.get("text", "").strip()
-    media_url = data.get("mediaUrl") or data.get("media_url") or ""
-    name    = data.get("senderName", "") or data.get("displayName", "")
+    phone = (data.get("From") or data.get("from") or "").replace("whatsapp:", "").strip()
+    text = (data.get("Body") or data.get("body") or data.get("text") or "").strip()
+    num_media = int(data.get("NumMedia") or data.get("num_media") or 0)
+    media_url = ""
+    file_name = data.get("fileName") or data.get("filename") or "statement.csv"
+
+    if num_media and data.get("MediaUrl0"):
+        media_url = data.get("MediaUrl0")
+        media_type = data.get("MediaContentType0", "").lower()
+        if "csv" in media_type:
+            file_name = "statement.csv"
+        elif "spreadsheet" in media_type:
+            file_name = "statement.xlsx"
+        else:
+            file_name = "statement.csv"
+    else:
+        media_url = data.get("mediaUrl") or data.get("media_url") or ""
+
+    name = (data.get("ProfileName") or data.get("profileName") or
+            data.get("senderName") or data.get("displayName") or "")
 
     if not phone:
-        return Response(status_code=200)  # Always return 200 to AT
+        return Response(status_code=200)
 
     # Ensure user exists
     await get_or_create_user(phone=phone, name=name, platform="whatsapp")
@@ -191,7 +205,7 @@ async def whatsapp_webhook(request: Request):
 
     # File received → run analysis
     if media_url:
-        await handle_file(phone, media_url, data.get("fileName", "statement.csv"))
+        await handle_file(phone, media_url, file_name)
 
     # Text commands
     elif text.upper() in ("HI", "HELLO", "START", "HEY"):
@@ -215,7 +229,7 @@ async def whatsapp_webhook(request: Request):
     elif text:
         await handle_followup(phone, text)
 
-    # Always return 200 — Africa's Talking will retry on non-200
+    # Always return 200 — Twilio expects a 200 response for successful delivery
     return Response(status_code=200)
 
 
@@ -240,8 +254,7 @@ async def handle_file(phone: str, media_url: str, filename: str):
     await send_message(phone, PROCESSING)
 
     # Download the file
-    api_key = os.getenv("AT_API_KEY", "")
-    file_bytes = await download_file(media_url, api_key)
+    file_bytes = await download_file(media_url)
     if not file_bytes:
         await send_message(phone, "❌ Could not download your file. Please try sending it again.")
         return

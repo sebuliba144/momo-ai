@@ -2,14 +2,13 @@
 simulate_whatsapp.py
 ────────────────────
 Simulates a WhatsApp webhook POST so you can test locally
-WITHOUT a real Africa's Talking account or phone number.
+WITHOUT a real Twilio account or phone number.
 
 Usage:
   1. Start your server: python main.py
   2. In another terminal: python scripts/simulate_whatsapp.py
 
-This sends a fake webhook with a sample CSV file embedded as text,
-exactly like Africa's Talking would send it.
+This sends a fake webhook with a sample CSV file embedded as text.
 """
 
 import requests
@@ -39,7 +38,7 @@ def test_help():
     print(f"   Status: {r.status_code} {'✅' if r.status_code == 200 else '❌'}")
 
 # ── Test 3: Simulate a file upload ────────────────────────────────────────────
-# In production, Africa's Talking provides a mediaUrl.
+# In production, Twilio provides a MediaUrl0 attachment URL.
 # For local testing, we test the parser + AI directly.
 def test_direct_parse():
     print("\n📊 Test 3: Direct CSV parse + AI analysis...")

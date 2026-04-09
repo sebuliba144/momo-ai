@@ -73,9 +73,9 @@ cp .env.example .env
 ### 3. Fill in API credentials
 ```env
 ANTHROPIC_API_KEY=sk-ant-...         # console.anthropic.com
-AT_USERNAME=your_username            # africastalking.com
-AT_API_KEY=your_api_key
-AT_WHATSAPP_NUMBER=+256XXXXXXXXX
+TWILIO_ACCOUNT_SID=your_twilio_sid
+TWILIO_AUTH_TOKEN=your_twilio_auth_token
+TWILIO_WHATSAPP_NUMBER=whatsapp:+1415XXXXXXX
 ```
 
 ### 4. Run tests (no API keys needed)
@@ -108,7 +108,7 @@ git push origin main
 
 | Layer | Technology | Why |
 |-------|-----------|-----|
-| **Messaging** | Africa's Talking WhatsApp | Cheaper African rates, faster approval |
+| **Messaging** | Twilio WhatsApp | Reliable WhatsApp delivery for African users |
 | **Backend** | Python 3.11+ / FastAPI | One language end-to-end |
 | **AI** | Anthropic Claude Haiku | $0.01 per analysis, fast |
 | **CSV Parsing** | Pure Python (no AI) | Deterministic, auditable |
@@ -231,9 +231,9 @@ python tests/test_parser.py
 
 ```env
 ANTHROPIC_API_KEY=sk-ant-...
-AT_USERNAME=your_username
-AT_API_KEY=your_api_key
-AT_WHATSAPP_NUMBER=+256XXXXXXXXX
+TWILIO_ACCOUNT_SID=your_twilio_sid
+TWILIO_AUTH_TOKEN=your_twilio_auth_token
+TWILIO_WHATSAPP_NUMBER=whatsapp:+1415XXXXXXX
 DATABASE_URL=sqlite+aiosqlite:///./momo_bot.db
 FREE_ANALYSES_PER_MONTH=2
 APP_ENV=development
